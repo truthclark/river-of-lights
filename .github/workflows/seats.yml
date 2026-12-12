@@ -1,0 +1,38 @@
+name: River of Lights seats
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '4,14,24,34,44,54 * 12-22 12 *'
+permissions:
+  contents: write
+concurrency:
+  group: river-of-lights-seats
+  cancel-in-progress: false
+jobs:
+  count:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Count confirmed adults and children
+        env:
+          JOTFORM_API_KEY: ${{ secrets.JOTFORM_API_KEY }}
+        run: python3 .github/seats.py
+      - name: Update the totals branch only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f seats.json || exit 0
+          ref=refs/heads/boat-availability
+          args=()
+          if git ls-remote --exit-code origin "$ref" >/dev/null; then
+            git fetch --depth=1 origin "$ref"
+            args=(-p FETCH_HEAD)
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w seats.json)
+          tree=$(printf '100644 blob %s\tseats.json\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" "${args[@]}" -m 'Refresh seat counts')
+          git push origin "$commit:$ref"
