@@ -852,12 +852,13 @@ body{background:#05141f}
   let lastChecked = 0, fetching = false;
   const legend = back.querySelector('.boats').previousElementSibling;
   function unavailable(){
-    if(lastChecked && Date.now()-lastChecked < maxAge) return;
-    if(preview && !lastChecked) return;
-    legend.textContent='Seat counts unavailable · Try again shortly';
+    /* Never lock the boats because the count feed is late or missing. Keep the last good counts if we have them. */
+    if(lastChecked || preview) return;
+    legend.textContent='Pick your boat time';
     boats.forEach(btn=>{
-      btn.disabled=true;
+      btn.disabled=false;
       btn.removeAttribute('aria-label');
+      btn.removeAttribute('data-remaining');
       btn.querySelectorAll('.track,.count').forEach(el=>el.remove());
     });
   }
@@ -868,12 +869,13 @@ body{background:#05141f}
       const r=await fetch(feed+'?v='+Math.floor(Date.now()/120000),{cache:'no-store',signal:AbortSignal.timeout(10000)});
       if(!r.ok) throw Error();
       const data=await r.json(), time=Date.parse(data.updated);
-      if(!Number.isFinite(time)||time<lastChecked||time>Date.now()+60000||Date.now()-time>=maxAge||
+      if(!Number.isFinite(time)||time<lastChecked||time>Date.now()+60000||
         !Array.isArray(data.seats)||data.seats.length!==3||!data.seats.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error();
       lastChecked=time;
       boats.forEach(btn=>btn.querySelectorAll('.track,.count').forEach(el=>el.remove()));
       showCounts(data.seats,29,false);
-      legend.textContent='Seats booked · '+new Date(time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Chicago'})+' CT';
+      const fresh=Date.now()-time<maxAge;
+      legend.textContent='Seats booked · '+(fresh?'':'As of ')+new Date(time).toLocaleString('en-US',fresh?{hour:'numeric',minute:'2-digit',timeZone:'America/Chicago'}:{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Chicago'})+' CT';
       if(boat && boat.disabled){
         boat.setAttribute('aria-pressed','false');boat=null;
         help.textContent='That boat is full. Please choose another departure.';
@@ -886,12 +888,7 @@ body{background:#05141f}
   setInterval(()=>{if(!document.hidden)refreshSeats()},120000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSeats()});
   document.getElementById('toRsvp').addEventListener('click',refreshSeats);
-  form.addEventListener('submit',function(e){
-    if(attend==='yes' && (!preview||lastChecked) && (!lastChecked || Date.now()-lastChecked>=maxAge)){
-      e.preventDefault();e.stopImmediatePropagation();unavailable();refreshSeats();
-      errBox.textContent='Checking seat availability. Please try again shortly.';
-    }
-  },true);
+  form.addEventListener('submit',function(){refreshSeats();},true);
 
   var attend = null, boat = null;
   var NO_FORM = "263407185959066"; // "can't make it" replies are filed with the 7:30 PM form
