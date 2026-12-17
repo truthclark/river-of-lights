@@ -340,6 +340,7 @@
   .boat-help { font-size: 15.5px; color: var(--muted); margin: 2px 0 0; min-height: 1.4em; }
 
   .rsvp { text-align: left; display: grid; gap: 14px; }
+  [hidden] { display: none !important; } /* the class rules above must never un-hide the form, thank-you or boat picker */
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .field { display: grid; gap: 6px; }
   .lbl {
@@ -386,6 +387,9 @@
   .btn-send[disabled] { opacity: .6; cursor: progress; }
   .thanks { padding: 26px 0 6px; outline: none; }
   .thanks-word { font-size: 64px; line-height: 1; margin: 0 0 10px; padding-bottom: .1em; }
+  .thanks-again { margin: 18px 0 0; }
+  .link-btn { background: none; border: 0; padding: 4px; color: inherit; font: inherit; font-size: 15px; opacity: .75; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .link-btn:hover { opacity: 1; }
   .thanks-msg { font-size: 19px; line-height: 1.5; color: #e9e2d4; margin: 0 auto; max-width: 30ch; }
   .contact { font-size: 15.5px; color: var(--muted); margin: 18px 0 0; }
   .contact a { color: var(--gold-4); text-decoration: none; }
@@ -581,11 +585,11 @@ body{background:#05141f}
           <div class="thanks" id="thanks" hidden tabindex="-1">
             <p class="thanks-word script gold-text">Thank you</p>
             <p class="thanks-msg" id="thanksMsg"></p>
+            <p class="thanks-again"><button type="button" class="link-btn" id="rsvpAgain">Sending an RSVP for someone else?</button></p>
           </div>
 
           <p class="contact">Questions? Call or text us at <a href="tel:+12107967906">(210) 796-7906</a>.</p>
         </div>
-        <iframe name="jfSink" id="jfSink" title="RSVP delivery" hidden></iframe>
       </article>
 
     </div>
@@ -961,40 +965,61 @@ body{background:#05141f}
       "q8_q8_dropdown6": attend === "yes" ? f.kids.value : "",
       "q10_q10_textarea8": f.notes.value.trim()
     };
-    var post = document.createElement("form");
-    post.method = "post";
-    post.action = "https://submit.jotform.com/submit/" + formId;
-    post.target = "jfSink";
-    post.acceptCharset = "utf-8";
-    post.hidden = true;
-    Object.keys(data).forEach(function (k) {
-      var i = document.createElement("input");
-      i.type = "hidden"; i.name = k; i.value = data[k];
-      post.appendChild(i);
-    });
-    document.body.appendChild(post);
-
     var sendBtn = document.getElementById("sendBtn");
+    if (sendBtn.disabled) return;           // already sending: ignore extra taps
     sendBtn.disabled = true; sendBtn.textContent = "Sending...";
-    var sink = document.getElementById("jfSink");
+    errBox.textContent = "";
+    var msg = attend === "yes"
+      ? "We can't wait to see you on the " + boat.getAttribute("data-time") + " boat. Please arrive by " + boat.getAttribute("data-arrive") + " at the Acenar dock on the River Walk."
+      : "We'll miss you, and we're so grateful for you. Merry Christmas from our family to yours.";
+    var body = new URLSearchParams();
+    Object.keys(data).forEach(function (k) { body.append(k, data[k]); });
+
+    // Sent in the background: the page never leaves the invite, so there is no
+    // Jotform loading page to get stuck on and nothing for a refresh to resend.
     var done = false;
-    function finish() {
+    function ok() {
       if (done) return; done = true;
-      post.remove();
-      var msg = attend === "yes"
-        ? "We can't wait to see you on the " + boat.getAttribute("data-time") + " boat. Please arrive by " + boat.getAttribute("data-arrive") + " at the Acenar dock on the River Walk."
-        : "We'll miss you, and we're so grateful for you. Merry Christmas from our family to yours.";
-      document.getElementById("thanksMsg").textContent = msg;
-      form.hidden = true;
-      var thanks = document.getElementById("thanks");
-      thanks.hidden = false;
-      back.querySelector(".inner").scrollTop = 0;
-      if (!reduce) gsap.fromTo(thanks, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: .6, ease: "power2.out" });
-      thanks.focus({ preventScroll: true });
+      try { localStorage.setItem(SENT_KEY, JSON.stringify({ msg: msg, at: Date.now() })); } catch (e) {}
+      showThanks(msg);
     }
-    sink.addEventListener("load", finish, { once: true });
-    setTimeout(finish, 6000); // the RSVP is still delivered if the confirmation is slow
-    post.submit();
+    function fail() {
+      if (done) return; done = true;
+      sendBtn.disabled = false; sendBtn.textContent = "Send my RSVP";
+      errBox.textContent = "We couldn't reach the RSVP system. Please check your connection and tap Send again, or text us at (210) 796-7906.";
+    }
+    fetch("https://submit.jotform.com/submit/" + formId, {
+      method: "POST", mode: "no-cors", body: body, keepalive: true, credentials: "omit"
+    }).then(ok, fail);
+    setTimeout(function () { if (navigator.onLine !== false) ok(); }, 5000); // slow network: the request keeps going in the background
+  });
+
+  var SENT_KEY = "rol-rsvp-sent";
+  function showThanks(msg, instant) {
+    document.getElementById("thanksMsg").textContent = msg;
+    form.hidden = true;
+    var thanks = document.getElementById("thanks");
+    thanks.hidden = false;
+    back.querySelector(".inner").scrollTop = 0;
+    if (!reduce && !instant) gsap.fromTo(thanks, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: .6, ease: "power2.out" });
+    if (!instant) thanks.focus({ preventScroll: true });
+  }
+  // Already sent from this phone? Show the thank-you instead of a blank form after a refresh.
+  try {
+    var prior = JSON.parse(localStorage.getItem(SENT_KEY) || "null");
+    if (prior && prior.msg) showThanks(prior.msg, true);
+  } catch (e) {}
+  document.getElementById("rsvpAgain").addEventListener("click", function () {
+    try { localStorage.removeItem(SENT_KEY); } catch (e) {}
+    form.reset(); attend = null; boat = null;
+    pills.forEach(function (p) { p.setAttribute("aria-pressed", "false"); });
+    boats.forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    yesOnly.hidden = true; help.textContent = "Each cruise is about 30 minutes.";
+    var sendBtn = document.getElementById("sendBtn");
+    sendBtn.disabled = false; sendBtn.textContent = "Send my RSVP";
+    document.getElementById("thanks").hidden = true; form.hidden = false;
+    back.querySelector(".inner").scrollTop = 0;
+    form.elements.first.focus({ preventScroll: true });
   });
 
   /* ---------- Deep links for testing: ?step=invite or ?step=rsvp ---------- */
